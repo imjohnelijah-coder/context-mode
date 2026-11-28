@@ -29,8 +29,11 @@ describe("ADR-0012: live harness (concurrent)", { concurrency: CONC }, () => {
 
 
 
+    // A killed process whose parent is gone waits as a zombie until init reaps it, and kill(pid, 0) still
+    // succeeds on it. A container's PID 1 may never reap, so on Linux a zombie counts as dead.
     function alive(pid) {
-      try { process.kill(pid, 0); return true; } catch { return false; }
+      try { process.kill(pid, 0); } catch { return false; }
+      try { return readFileSync(`/proc/${pid}/stat`, "utf8").replace(/^.*\) /s, "")[0] !== "Z"; } catch { return true; }
     }
 
     test("killGroup reaches the grandchild; the close event fires", { skip: process.platform === "win32" ? "POSIX process groups" : false }, async () => {
@@ -42,7 +45,10 @@ describe("ADR-0012: live harness (concurrent)", { concurrency: CONC }, () => {
       await closed;
       for (let i = 0; i < 50 && alive(grand); i++) await new Promise((r) => setTimeout(r, 20));
       assert.equal(alive(grand), false, "the grandchild is gone");
-      assert.equal(killGroup(child), false, "a second kill finds no group");
+      // A zombie still belongs to its process group, so the group outlives it until PID 1 reaps it.
+      let reaped = false;
+      try { process.kill(grand, 0); } catch { reaped = true; }
+      if (reaped) assert.equal(killGroup(child), false, "a second kill finds no group");
     });
   });
 
@@ -69,8 +75,11 @@ describe("ADR-0012: live harness (concurrent)", { concurrency: CONC }, () => {
       "e2e/live/npm-package/claude-code.mjs",
     ];
 
+    // A killed process whose parent is gone waits as a zombie until init reaps it, and kill(pid, 0) still
+    // succeeds on it. A container's PID 1 may never reap, so on Linux a zombie counts as dead.
     function alive(pid) {
-      try { process.kill(pid, 0); return true; } catch { return false; }
+      try { process.kill(pid, 0); } catch { return false; }
+      try { return readFileSync(`/proc/${pid}/stat`, "utf8").replace(/^.*\) /s, "")[0] !== "Z"; } catch { return true; }
     }
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -356,7 +365,10 @@ process.stdin.on("end", () => {
       const { envKeys, iso } = JSON.parse(readFileSync(s.rec, "utf8"));
       for (const k of envKeys) assert.ok(["PATH", "HOME", "USER", "TMPDIR", ...Object.keys(ISOLATION), "PWD", "SHLVL", "_", "__CF_USER_TEXT_ENCODING"].includes(k) || k.startsWith("LC_") === false, k);
       assert.ok(!envKeys.includes("ANTHROPIC_API_KEY"));
-      for (const k of ["PATH", "HOME", "USER", "TMPDIR", ...Object.keys(ISOLATION)]) assert.ok(envKeys.includes(k), k);
+      // The driver forwards PATH, HOME and USER only when this process has them (a container may set no USER);
+      // TMPDIR it always sets.
+      const forwarded = ["PATH", "HOME", "USER"].filter((k) => process.env[k] !== undefined);
+      for (const k of [...forwarded, "TMPDIR", ...Object.keys(ISOLATION)]) assert.ok(envKeys.includes(k), k);
       assert.deepEqual(iso, ISOLATION);
       // macOS CoreFoundation adds __CF_USER_TEXT_ENCODING to every process; the driver passes only these keys
       const osAdded = ["PWD", "SHLVL", "_", "__CF_USER_TEXT_ENCODING"];

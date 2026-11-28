@@ -280,8 +280,11 @@ describe("PRD-v2 section 9: ctx_execute", { concurrency: CONC }, () => {
     return realpathSync(mkdtempSync(join(tmpdir(), "cm-r4-" + tag + "-")));
   }
 
+  // A killed process whose parent is gone waits as a zombie until init reaps it, and kill(pid, 0) still
+  // succeeds on it. A container's PID 1 may never reap, so on Linux a zombie counts as dead.
   function alive(pid) {
-    try { process.kill(pid, 0); return true; } catch { return false; }
+    try { process.kill(pid, 0); } catch { return false; }
+    try { return readFileSync(`/proc/${pid}/stat`, "utf8").replace(/^.*\) /s, "")[0] !== "Z"; } catch { return true; }
   }
 
   async function waitFor(fn, ms) {
