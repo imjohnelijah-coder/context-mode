@@ -60,3 +60,7 @@ context-mode-guidance-*/
 tools/pricing/litellm-catalog.json
 /.cocoindex_code/
 /.kilo/
+
+# graphify local build files
+graphify-out/cache/
+graphify-out/.graphify_root
